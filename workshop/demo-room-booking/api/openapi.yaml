@@ -1,0 +1,360 @@
+openapi: 3.2.0
+info:
+  title: Room Booking API
+  version: 1.1.0
+  description: Book meeting rooms without double booking.
+  contact:
+    name: Workshop team
+    email: api-team@example.com
+servers:
+  - url: http://localhost:5080
+    description: Local development
+security:
+  - bearerAuth: []
+tags:
+  - name: Admin
+    description: Administrator functions
+  - name: Rooms
+    description: Bookable meeting rooms
+  - name: Bookings
+    description: Reservations of a room for a time slot
+
+paths:
+  /api/v1/rooms:
+    get:
+      tags: [Rooms]
+      operationId: listRooms
+      description: Optionally keep only rooms that seat at least minCapacity people.
+      summary: List rooms
+      parameters:
+        - name: minCapacity
+          in: query
+          schema: { type: integer, format: int32, minimum: 1, maximum: 100 }
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: Rooms, ordered by name
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Room' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+
+  /api/v1/rooms/{roomId}:
+    get:
+      tags: [Rooms]
+      operationId: getRoom
+      description: Returns 404 for an unknown id.
+      summary: Get one room
+      parameters:
+        - name: roomId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The room
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Room' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/bookings:
+    get:
+      tags: [Bookings]
+      operationId: listBookings
+      description: Paginated. Includes cancelled bookings.
+      summary: List bookings
+      parameters:
+        - name: roomId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: page
+          in: query
+          schema: { type: integer, format: int32, minimum: 1, maximum: 10000, default: 1 }
+        - name: pageSize
+          in: query
+          schema: { type: integer, format: int32, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '414': { description: The URL is too long }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: One page of bookings, ordered by start time
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BookingPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+    post:
+      tags: [Bookings]
+      operationId: createBooking
+      description: Rejects overlapping slots with 409 and broken business rules with 422.
+      summary: Book a room
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateBookingRequest' }
+            example:
+              roomId: 11111111-1111-1111-1111-111111111111
+              title: Sprint planning
+              startsAt: '2030-01-15T09:00:00+07:00'
+              endsAt: '2030-01-15T10:00:00+07:00'
+              attendees: 5
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '201':
+          description: Booking confirmed
+          headers:
+            Location:
+              description: URL of the new booking
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Booking' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '422': { $ref: '#/components/responses/RuleViolation' }
+
+  /api/v1/bookings/{bookingId}:
+    get:
+      tags: [Bookings]
+      operationId: getBooking
+      description: Returns 404 for an unknown id.
+      summary: Get one booking
+      parameters:
+        - $ref: '#/components/parameters/BookingId'
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The booking
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Booking' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/bookings/{bookingId}/cancel:
+    post:
+      tags: [Bookings]
+      operationId: cancelBooking
+      description: Keeps the record and sets its status to cancelled.
+      summary: Cancel a booking that has not started
+      parameters:
+        - $ref: '#/components/parameters/BookingId'
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '200':
+          description: The cancelled booking
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Booking' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/v1/rooms/{roomId}/availability:
+    get:
+      tags: [Rooms]
+      operationId: getRoomAvailability
+      description: Upcoming busy time slots. No titles or owners.
+      summary: Busy slots of a room
+      parameters:
+        - name: roomId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: At most 100 slots, ordered by start
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/BusySlot' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/v1/admin/bookings:
+    get:
+      tags: [Admin]
+      operationId: listAllBookings
+      description: Every user's bookings with owner. Requires the admin role.
+      summary: List all bookings
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer, format: int32, minimum: 1, maximum: 10000, default: 1 }
+        - name: pageSize
+          in: query
+          schema: { type: integer, format: int32, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '414': { description: The URL is too long }
+        '200':
+          description: One page of bookings
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminBookingPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Needs a sub claim. POST operations also need the scope bookings:write.
+  parameters:
+    BookingId:
+      name: bookingId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  schemas:
+    BusySlot:
+      type: object
+      required: [startsAt, endsAt]
+      properties:
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+    AdminBookingPage:
+      type: object
+      required: [items, page, pageSize, total]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [booking, ownerId]
+            properties:
+              booking: { $ref: '#/components/schemas/Booking' }
+              ownerId: { type: string }
+        page: { type: integer, format: int32 }
+        pageSize: { type: integer, format: int32 }
+        total: { type: integer, format: int32 }
+    Room:
+      type: object
+      required: [id, name, capacity]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        capacity: { type: integer, format: int32, minimum: 1 }
+    CreateBookingRequest:
+      type: object
+      additionalProperties: false
+      required: [roomId, title, startsAt, endsAt, attendees]
+      properties:
+        roomId: { type: string, format: uuid }
+        title:
+          type: string
+          minLength: 3
+          maxLength: 100
+          pattern: '^[A-Za-z0-9][A-Za-z0-9 .,-]*[A-Za-z0-9.]$'
+        startsAt:
+          type: string
+          format: date-time
+          description: RFC 3339. Years 2000 to 2099. An offset is required, from -14:00 to +14:00.
+          pattern: '^20[0-9]{2}-.*(Z|[+-](0[0-9]|1[0-3]):[0-5][0-9]|[+-]14:00)$'
+        endsAt:
+          type: string
+          format: date-time
+          description: RFC 3339. Years 2000 to 2099. An offset is required, from -14:00 to +14:00.
+          pattern: '^20[0-9]{2}-.*(Z|[+-](0[0-9]|1[0-3]):[0-5][0-9]|[+-]14:00)$'
+        attendees: { type: integer, format: int32, minimum: 1, maximum: 100 }
+    Booking:
+      type: object
+      required: [id, roomId, title, startsAt, endsAt, attendees, status]
+      properties:
+        id: { type: string, format: uuid }
+        roomId: { type: string, format: uuid }
+        title: { type: string }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+        attendees: { type: integer, format: int32 }
+        status: { type: string, enum: [confirmed, cancelled] }
+    BookingPage:
+      type: object
+      required: [items, page, pageSize, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Booking' }
+        page: { type: integer, format: int32 }
+        pageSize: { type: integer, format: int32 }
+        total: { type: integer, format: int32 }
+    Problem:
+      description: RFC 9457 problem details
+      type: object
+      required: [title, status]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer, format: int32 }
+        detail: { type: string }
+        code: { type: string, description: Stable machine-readable error code }
+        errors:
+          type: object
+          additionalProperties:
+            type: array
+            items: { type: string }
+
+  responses:
+    BadRequest:
+      description: The request is malformed or fails validation
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    NotFound:
+      description: No such resource
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Conflict:
+      description: The request conflicts with the current state
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    UnsupportedMediaType:
+      description: The body is not JSON
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    RuleViolation:
+      description: The request is well formed but breaks a business rule
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unauthorized:
+      description: Missing or invalid token
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Forbidden:
+      description: The token lacks a required scope or role
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    TooManyRequests:
+      description: Rate limit exceeded; see Retry-After
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    PayloadTooLarge:
+      description: The body is over 16 KB
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
