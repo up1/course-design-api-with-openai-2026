@@ -45,4 +45,5 @@ $dotnet add tests/RoomBooking.Tests package Microsoft.AspNetCore.Mvc.Testing
 $rm tests/RoomBooking.Tests/UnitTest1.cs
 
 $dotnet build
+$dotnet run --project src/RoomBooking.Api
 ```
